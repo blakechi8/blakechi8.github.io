@@ -1,5 +1,6 @@
 // App 外殼的 Service Worker：只快取外殼本身（不快取 GAS 資料，資料永遠即時）
-const CACHE = 'todo-app-v45';   // B41：新版畫面，更新快取版本
+const CACHE = 'todo-app-v46';   // B48：檔案檢視器（接收 LINE 分享的 Word／Excel 檔）
+const SHARE_CACHE = 'shared-files';   // B48：分享進來的檔案只暫放到網頁讀走為止（讀完立刻刪除）
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -7,12 +8,34 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== SHARE_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+
+// B48：從其他 App「分享」到這裡（網址或檔案）
+async function handleShare(req) {
+  const fd = await req.formData();
+  const files = fd.getAll('file').filter(f => f && typeof f === 'object' && f.size > 0);
+  if (files.length) {
+    const f = files[0];
+    if (f.size > 20 * 1024 * 1024) return Response.redirect('./?share_text=' + encodeURIComponent('⚠️ 檔案太大（上限 20 MB）'), 303);
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const c = await caches.open(SHARE_CACHE);
+    await c.put('./__shared/' + id, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Name': encodeURIComponent(f.name || '檔案') } }));
+    return Response.redirect('./?viewer=' + id, 303);
+  }
+  const q = new URLSearchParams();
+  ['title', 'text', 'url'].forEach(k => { const v = fd.get(k); if (v) q.set('share_' + k, String(v)); });
+  return Response.redirect('./?' + q.toString(), 303);
+}
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  if (url.origin === self.location.origin && e.request.method === 'POST' && url.searchParams.has('share-target')) {
+    e.respondWith(handleShare(e.request).catch(() => Response.redirect('./', 303)));
+    return;
+  }
   if (url.origin !== self.location.origin || e.request.method !== 'GET') return;   // GAS 等外部請求不攔截
+  if (url.pathname.indexOf('/__shared/') >= 0) return;
   e.respondWith(
     fetch(e.request)
       .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res; })
