@@ -1,5 +1,5 @@
 // App 外殼的 Service Worker：只快取外殼本身（不快取 GAS 資料，資料永遠即時）
-const CACHE = 'todo-app-v50';   // B51：即時聽寫次數記帳
+const CACHE = 'todo-app-v51';   // B53：APK 分享網址修正
 const SHARE_CACHE = 'shared-files';   // B48：分享進來的檔案只暫放到網頁讀走為止（讀完立刻刪除）
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
@@ -23,8 +23,14 @@ async function handleShare(req) {
     await c.put('./__shared/' + id, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Name': encodeURIComponent(f.name || '檔案') } }));
     return Response.redirect('./?viewer=' + id, 303);
   }
-  const q = new URLSearchParams();
-  ['title', 'text', 'url'].forEach(k => { const v = fd.get(k); if (v) q.set('share_' + k, String(v)); });
+  const q = new URLSearchParams(), sh = { at: Date.now() };
+  ['title', 'text', 'url'].forEach(k => { const v = fd.get(k); if (v && typeof v === 'string') { q.set('share_' + k, v); sh[k] = v; } });
+  if (!sh.title && !sh.text && !sh.url) {   // B53：欄位名稱不同時（APK 包裝），把所有文字欄位合併當成分享文字
+    const parts = []; for (const [k, v] of fd.entries()) if (typeof v === 'string' && v.trim()) parts.push(v.trim());
+    if (parts.length) { sh.text = parts.join(' ').substring(0, 2000); q.set('share_text', sh.text); }
+  }
+  // B53：APK 已經開著時頁面不一定會重新載入 → 先暫存一份，網頁回到畫面時來拿（拿完立刻刪除，3 分鐘後失效）
+  try { const c = await caches.open(SHARE_CACHE); await c.put('./__shared/pending-share', new Response(JSON.stringify(sh), { headers: { 'Content-Type': 'application/json' } })); } catch (e) {}
   return Response.redirect('./?' + q.toString(), 303);
 }
 
