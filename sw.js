@@ -1,5 +1,5 @@
 // App 外殼的 Service Worker：只快取外殼本身（不快取 GAS 資料，資料永遠即時）
-const CACHE = 'todo-app-v54';   // B56：登入權杖被蓋掉修正、語音先錄後送
+const CACHE = 'todo-app-v55';   // B57：語音輸入中按送出會停止錄音
 const SHARE_CACHE = 'shared-files';   // B48：分享進來的檔案只暫放到網頁讀走為止（讀完立刻刪除）
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
