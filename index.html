@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="icon" href="icon-192.png">
-  <!-- 外殼 S1：這裡只有登入畫面。主程式登入後才從 Apps Script 下載（不放在公開的 GitHub） -->
+  <!-- 外殼 S2：這裡只有登入畫面。主程式登入後才從 Apps Script 下載（不放在公開的 GitHub） -->
   <style>
     html, body { margin: 0; height: 100%; background: #F3F5F7; color: #26313D; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
     #sh { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
@@ -41,7 +41,7 @@
         <button class="link" id="keybtn" type="button">改用裝置金鑰登入</button>
       </div>
       <div id="msg"></div>
-      <div class="ver">外殼 S1</div>
+      <div class="ver">外殼 S2</div>
     </div>
   </div>
   <script>
@@ -91,11 +91,26 @@
       return caches.open(BUNDLE_CACHE).then(function (c) { return c.put(BUNDLE_KEY, new Response(JSON.stringify({ hash: b.hash, html: b.html, at: Date.now() }), { headers: { 'Content-Type': 'application/json' } })); }).catch(function () {});
     }
 
-    // ---------- 啟動主程式：用主程式整頁取代外殼（網址不變，分享、捷徑參數都保留） ----------
+    // ---------- 啟動主程式 ----------
+    //   手機：主程式存好後重新載入一次，由 Service Worker 直接當成這一頁提供（和以前一樣的正常網頁，版面、手勢都不變）
+    //   電腦或 Service Worker 還沒準備好：用主程式整頁取代外殼（備用方式）
     var started = false;
     function run(html) {
       if (started) return; started = true;
       document.open(); document.write(html); document.close();
+    }
+    function launch(html) {
+      if (started) return;
+      var last = 0; try { last = +sessionStorage.getItem('sh_nav') || 0; } catch (e) {}
+      if (MOBILE && ('serviceWorker' in navigator) && html.indexOf('__bundleV2') >= 0 && Date.now() - last > 15000) {
+        try { sessionStorage.setItem('sh_nav', String(Date.now())); } catch (e) {}
+        showWait('開啟中…');
+        var done = false;
+        navigator.serviceWorker.ready.then(function () { if (!done) { done = true; location.reload(); } });
+        setTimeout(function () { if (!done) { done = true; run(html); } }, 5000);   // Service Worker 一直沒好 → 備用方式
+        return;
+      }
+      run(html);   // 剛剛重新載入過還是回到外殼（舊版 Service Worker 還在）→ 備用方式，下次開就正常
     }
     function notifyUpdate() {   // 背景發現新版本 → 主程式畫面上出現一條提示，點了重新開啟
       try {
@@ -112,7 +127,7 @@
       showWait('下載主程式中…');
       return fetchBundle('').then(function (b) {
         if (!b || !b.html) throw new Error('主程式內容是空的');
-        return cachePut(b).then(function () { run(b.html); });
+        return cachePut(b).then(function () { launch(b.html); });
       }).catch(function (e) {
         if (e && e.auth) { clearAuth(); showForm('登入已過期，請重新登入'); return; }
         showForm(navigator.onLine ? '下載主程式失敗：' + ((e && e.message) || '') + '\n請稍後再試' : '目前沒有網路。第一次使用需要連上網路登入');
@@ -157,14 +172,21 @@
       try { key = localStorage.getItem('device_key') || ''; } catch (e) {}
     }
     cacheGet().then(function (cached) {
-      if (cached && cached.html) {   // 有存好的主程式 → 立刻開啟（沒網路也能用）；有權杖就順便在背景檢查新版本
+      if (cached && cached.html) {   // 有存好的主程式但外殼還是出現了（舊版主程式，或 Service Worker 剛換新）
         var tok = getTok();
-        run(cached.html);
-        if (tok && navigator.onLine) {
+        if (tok && navigator.onLine) {   // 先問一下有沒有新版（最多等 4 秒），有就換新再開；沒網路就直接用存好的
+          showWait('檢查新版本…');
+          var settled = false;
+          var t = setTimeout(function () { if (!settled) { settled = true; launch(cached.html); } }, 4000);
           fetchBundle(cached.hash).then(function (b) {
-            if (b && b.html && b.hash !== cached.hash) cachePut(b).then(notifyUpdate);
-          }).catch(function () {});
+            if (settled) { if (b && b.html && b.hash !== cached.hash) cachePut(b).then(notifyUpdate); return; }
+            settled = true; clearTimeout(t);
+            if (b && b.html && b.hash !== cached.hash) return cachePut(b).then(function () { launch(b.html); });
+            launch(cached.html);
+          }).catch(function () { if (!settled) { settled = true; clearTimeout(t); launch(cached.html); } });
+          return;
         }
+        launch(cached.html);
         return;
       }
       if (getTok()) { loadFresh(); return; }
