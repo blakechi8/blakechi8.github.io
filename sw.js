@@ -1,6 +1,6 @@
 // App 外殼的 Service Worker：只快取外殼本身（不快取 GAS 資料，資料永遠即時）
 // B59：主程式由外殼自己存在 app-bundle 快取，這裡只負責保留它
-const CACHE = 'todo-app-v57';   // B59：GitHub 只放登入外殼，主程式登入後才下載
+const CACHE = 'todo-app-v58';   // B60：主程式改由這裡直接當成頁面提供（不再用 document.write）
 const SHARE_CACHE = 'shared-files';   // B48：分享進來的檔案只暫放到網頁讀走為止（讀完立刻刪除）
 const BUNDLE_CACHE = 'app-bundle';   // B59：外殼存的主程式（只有手機）；換版本時不要刪掉
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
@@ -36,8 +36,31 @@ async function handleShare(req) {
   return Response.redirect('./?' + q.toString(), 303);
 }
 
+// B60：打開 App（網址列的頁面）時，手機上若已存好主程式，就直接把主程式當成這一頁回傳
+//   → 和以前一樣是「正常載入的網頁」，版面、安全區域、手勢都跟原本相同；沒存好就回傳登入外殼
+//   只提供有「__bundleV2」標記的主程式（會自己檢查新版本）；舊的主程式交給外殼先更新
+async function serveApp(req) {
+  try {
+    const c = await caches.open(BUNDLE_CACHE), r = await c.match('./__app-bundle');
+    if (r) {
+      const b = await r.json();
+      if (b && b.html && b.html.indexOf('__bundleV2') >= 0) return new Response(b.html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+  } catch (e) {}
+  return fetch(req).then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./', copy)); return res; })
+    .catch(() => caches.match('./', { ignoreSearch: true }).then(r => r || caches.match('./index.html')));
+}
+function isAppPage(url) {
+  const base = new URL(self.registration.scope).pathname;
+  return url.pathname === base || url.pathname === base + 'index.html';
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  if (url.origin === self.location.origin && e.request.method === 'GET' && e.request.mode === 'navigate' && isAppPage(url)) {
+    e.respondWith(serveApp(e.request));
+    return;
+  }
   if (url.origin === self.location.origin && e.request.method === 'POST' && url.searchParams.has('share-target')) {
     e.respondWith(handleShare(e.request).catch(() => Response.redirect('./', 303)));
     return;
