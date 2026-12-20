@@ -1,6 +1,8 @@
 // App 外殼的 Service Worker：只快取外殼本身（不快取 GAS 資料，資料永遠即時）
-const CACHE = 'todo-app-v55';   // B57：語音輸入中按送出會停止錄音
+// B59：主程式由外殼自己存在 app-bundle 快取，這裡只負責保留它
+const CACHE = 'todo-app-v57';   // B59：GitHub 只放登入外殼，主程式登入後才下載
 const SHARE_CACHE = 'shared-files';   // B48：分享進來的檔案只暫放到網頁讀走為止（讀完立刻刪除）
+const BUNDLE_CACHE = 'app-bundle';   // B59：外殼存的主程式（只有手機）；換版本時不要刪掉
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -8,7 +10,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== SHARE_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== SHARE_CACHE && k !== BUNDLE_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // B48：從其他 App「分享」到這裡（網址或檔案）
